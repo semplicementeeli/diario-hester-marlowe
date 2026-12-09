@@ -2,8 +2,12 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<link rel="icon" type="image/png" href="https://i.imgur.com/4BmdTzS.png">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://wcuqanxanyybnamsbodw.supabase.co https://i.imgur.com; connect-src https://wcuqanxanyybnamsbodw.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="https://i.imgur.com/4BmdTzS.png">
+<link rel="preconnect" href="https://wcuqanxanyybnamsbodw.supabase.co" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <meta name="theme-color" content="#171612">
 <title>Il diario di Hester Marlowe</title>
 <link rel="stylesheet" href="Diario.css">
@@ -89,14 +93,14 @@
 </div>
 
 <div class="modal-backdrop" id="accessModal" role="dialog" aria-modal="true" aria-labelledby="accessTitle">
-  <div class="modal" style="max-width:430px"><div class="modal-inner"><div class="modal-top"><div><div class="modal-kicker">Area privata</div><h2 id="accessTitle">Accesso amministratore</h2></div><button class="close-button" data-close="accessModal" aria-label="Chiudi">×</button></div><p class="helper">Zona destinata esclusivamente a Hester.</p><div class="field"><label for="accessEmail">Email amministratore</label><input id="accessEmail" type="email" autocomplete="username" placeholder="La tua email" required></div><div class="field"><label for="accessPassword">Password</label><input id="accessPassword" type="password" autocomplete="current-password" placeholder="La tua password" required></div><div class="form-actions"><button class="secondary-button" data-close="accessModal">Annulla</button><button class="primary-button" id="unlockBtn">Apri il calamaio</button></div></div></div>
+  <div class="modal modal-small"><div class="modal-inner"><div class="modal-top"><div><div class="modal-kicker">Area privata</div><h2 id="accessTitle">Accesso amministratore</h2></div><button class="close-button" data-close="accessModal" aria-label="Chiudi">×</button></div><p class="helper">Zona destinata esclusivamente a Hester.</p><div class="field"><label for="accessEmail">Email amministratore</label><input id="accessEmail" type="email" autocomplete="username" placeholder="La tua email" required></div><div class="field"><label for="accessPassword">Password</label><input id="accessPassword" type="password" autocomplete="current-password" placeholder="La tua password" required></div><div class="form-actions"><button class="secondary-button" data-close="accessModal">Annulla</button><button class="primary-button" id="unlockBtn">Apri il calamaio</button></div></div></div>
 </div>
 
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true"><button id="closeLightbox" aria-label="Chiudi immagine">×</button><img id="lightboxImage" alt="Fotografia del diario"><div class="lightbox-caption" id="lightboxCaption"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="./page-flip.browser.js"></script>
-<script src="./diario_hester_script.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js" integrity="sha384-7i/4BYWz4Mn+lJfg2HWfEPfZQ7tmFKF3CTSKlXBpxWjNlLjcg+T6smpHG4gLmU1u" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script defer src="./page-flip.browser.js"></script>
+<script defer src="./diario_hester_script.js"></script>
 </body>
 </html>

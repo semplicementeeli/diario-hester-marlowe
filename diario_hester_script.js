@@ -7,6 +7,16 @@
   const LEGACY_DB_NAME = 'hester-marlowe-diario';
   const LEGACY_STORE = 'pages';
   const MAX_IMAGES = 10;
+  // Solo formati raster: niente SVG (può contenere script) né altri tipi serviti dal bucket pubblico.
+  const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg','image/png','image/webp','image/gif','image/avif']);
+  const IMAGE_EXTENSIONS = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','image/avif':'avif'};
+  const MAX_SOURCE_IMAGE_BYTES = 40 * 1024 * 1024;
+  const MAX_UPLOAD_DIMENSION = 1600;
+  const UPLOAD_QUALITY = .82;
+  const PAGE_RATIO = 620 / 500;
+  const PAGE_MAX_WIDTH = 530;
+  const PORTRAIT_QUERY = window.matchMedia('(max-width: 650px)');
+  const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
   const months = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
   const $ = id => document.getElementById(id);
 
@@ -21,9 +31,10 @@
   let entries = [], currentIndex = -1, adminMode = false, currentView = 'diary';
   let currentMonth = new Date().getMonth(), pendingImages = [], selectedEntryId = null;
 let isTurning = false, pageFlip = null, syncingBook = false;
-let portraitMode = window.matchMedia('(max-width: 650px)').matches;
+let portraitMode = PORTRAIT_QUERY.matches;
 let portraitPageItems = [];
 let currentPortraitPage = 0;
+let lastBookWidth = window.innerWidth;
 
   const imageURLCache = new Map();
   const pageCache = new Map();
@@ -95,33 +106,83 @@ let currentPortraitPage = 0;
   });
 
   const validUUID = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ''));
-  const safeExtension = image => {
-    const name = String(image.name || '');
-    const match = name.match(/\.([a-z0-9]{2,5})$/i);
-    if (match) return match[1].toLowerCase();
-    const mime = String(image.type || '').toLowerCase();
-    if (mime === 'image/jpeg') return 'jpg';
-    if (mime === 'image/svg+xml') return 'svg';
-    return mime.startsWith('image/') ? mime.split('/')[1].replace(/[^a-z0-9]/g,'') || 'img' : 'img';
+  const safeExtension = image => IMAGE_EXTENSIONS[String(image.type || '').toLowerCase()] || 'img';
+
+  // Un percorso nello Storage è accettato solo se appartiene alla cartella dell'utente collegato.
+  const isOwnStoragePath = path => Boolean(currentUser)
+    && typeof path === 'string'
+    && path.startsWith(`${currentUser.id}/`)
+    && !path.includes('..')
+    && /^[A-Za-z0-9._\-/]+$/.test(path);
+
+  const validDate = (day,month) => Number.isInteger(day) && Number.isInteger(month)
+    && month >= 1 && month <= 12 && day >= 1 && day <= new Date(2024,month,0).getDate();
+
+  // Ricostruisce i blocchi di contenuto tenendo solo campi noti, così nulla di estraneo finisce nel database.
+  const sanitizeBlocks = (blocks,images) => {
+    const ids = new Set((images || []).map(image => image.id));
+    return (Array.isArray(blocks) ? blocks : []).flatMap(block => {
+      if (block?.type === 'image' && typeof block.imageId === 'string' && ids.has(block.imageId)) return [{type:'image',imageId:block.imageId}];
+      if (block?.type === 'text' && typeof block.text === 'string') return [{type:'text',text:block.text}];
+      return [];
+    });
   };
 
-  const uploadPendingImages = async (entryId,images) => {
+  const canvasToBlob = (canvas,type,quality) => new Promise(resolve => canvas.toBlob(resolve,type,quality));
+
+  // Ridimensiona e ricomprime le fotografie prima del caricamento: file molto più leggeri per i telefoni
+  // e rimozione dei metadati EXIF (inclusa la posizione GPS) che finirebbero in un bucket pubblico.
+  const optimizeImage = async (blob,name = 'fotografia') => {
+    const type = String(blob.type || '').toLowerCase();
+    if (!ALLOWED_IMAGE_TYPES.has(type)) throw new Error(`Formato non supportato per ${name}: usa JPG, PNG, WebP, GIF o AVIF.`);
+    if (blob.size > MAX_SOURCE_IMAGE_BYTES) throw new Error(`La fotografia ${name} è troppo grande.`);
+    if (type === 'image/gif' || typeof createImageBitmap !== 'function') return blob;
+    let bitmap;
+    try { bitmap = await createImageBitmap(blob,{imageOrientation:'from-image'}); }
+    catch { return blob; }
+    const scale = Math.min(1,MAX_UPLOAD_DIMENSION / Math.max(bitmap.width,bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1,Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1,Math.round(bitmap.height * scale));
+    const context = canvas.getContext('2d');
+    context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    bitmap.close?.();
+    let output = await canvasToBlob(canvas,'image/webp',UPLOAD_QUALITY);
+    if (!output || output.type !== 'image/webp') {
+      context.globalCompositeOperation = 'destination-over';
+      context.fillStyle = '#fff';
+      context.fillRect(0,0,canvas.width,canvas.height);
+      output = await canvasToBlob(canvas,'image/jpeg',UPLOAD_QUALITY);
+    }
+    if (!output) return blob;
+    if (type === 'image/png' && scale === 1 && output.size >= blob.size) return blob;
+    canvas.width = canvas.height = 0;
+    return output;
+  };
+
+  const renameForType = (name,type) => String(name || 'fotografia').replace(/\.[a-z0-9]{2,5}$/i,'') + '.' + (IMAGE_EXTENSIONS[type] || 'img');
+
+  const uploadPendingImages = async (entryId,images,knownPaths = new Set()) => {
     const uploaded = [];
     const newlyUploadedPaths = [];
     try {
       for (const image of images || []) {
         if (image.path) {
-          uploaded.push({id:image.id || crypto.randomUUID(),name:image.name || 'fotografia',type:image.type || 'image/jpeg',path:image.path});
+          if (!knownPaths.has(image.path) && !isOwnStoragePath(image.path)) throw new Error('Una fotografia fa riferimento a un percorso non valido.');
+          uploaded.push({id:image.id || crypto.randomUUID(),name:String(image.name || 'fotografia'),type:String(image.type || 'image/jpeg'),path:image.path});
           continue;
         }
         const blob = image.blob || image.file || (isBlob(image) ? image : null);
         if (!blob) throw new Error(`La fotografia ${image.name || ''} non contiene un file valido.`);
         const id = image.id || crypto.randomUUID();
-        const type = image.type || blob.type || 'image/jpeg';
-        const extension = safeExtension({...image,type});
+        // Il tipo dichiarato non basta: si usa quello reale del file e lo si confronta con l'elenco consentito.
+        const type = String(blob.type || '').toLowerCase();
+        if (!ALLOWED_IMAGE_TYPES.has(type)) throw new Error(`Formato non supportato per ${image.name || 'una fotografia'}.`);
+        const extension = safeExtension({type});
         const path = `${currentUser.id}/${entryId}/${id}-${crypto.randomUUID()}.${extension}`;
         const {error} = await client.storage.from(STORAGE_BUCKET).upload(path,blob,{
-          cacheControl:'3600',
+          // Il nome del file è unico e non viene mai sovrascritto: si può tenere in cache a lungo.
+          cacheControl:'31536000',
           contentType:type,
           upsert:false
         });
@@ -147,19 +208,23 @@ let currentPortraitPage = 0;
 
   const savePage = async page => {
     if (!currentUser) throw new Error('Devi accedere come amministratore per salvare una pagina.');
+    if (!validUUID(page.id)) throw new Error('Identificativo della pagina non valido.');
+    const day = Number(page.day), month = Number(page.month);
+    if (!validDate(day,month)) throw new Error(`Data non valida nella pagina «${String(page.title || 'Senza titolo').slice(0,60)}».`);
     const previous = entries.find(item => item.id === page.id);
-    const {images,newlyUploadedPaths} = await uploadPendingImages(page.id,page.images || []);
-    const createdAt = page.createdAt || previous?.createdAt || Date.now();
+    const knownPaths = new Set((previous?.images || []).map(image => image.path).filter(Boolean));
+    const {images,newlyUploadedPaths} = await uploadPendingImages(page.id,page.images || [],knownPaths);
+    const createdAt = Number(page.createdAt) || previous?.createdAt || Date.now();
     const updatedAt = Date.now();
     const row = {
       id:page.id,
       owner_id:currentUser.id,
-      title:String(page.title || ''),
-      day:Number(page.day),
-      month:Number(page.month),
-      place:String(page.place || ''),
+      title:String(page.title || '').slice(0,110),
+      day,
+      month,
+      place:String(page.place || '').slice(0,90),
       body:String(page.body || ''),
-      content_blocks:Array.isArray(page.contentBlocks) ? page.contentBlocks : [],
+      content_blocks:sanitizeBlocks(page.contentBlocks,images),
       images,
       created_at:new Date(createdAt).toISOString(),
       updated_at:new Date(updatedAt).toISOString()
@@ -221,7 +286,7 @@ let currentPortraitPage = 0;
         await savePage(page);
       }
       entries = await loadPages();
-      pageCache.clear();
+      resetPagination();
       localStorage.setItem(flag,'done');
       toast(`Trasferite ${candidates.length} pagine dal vecchio diario.`);
     } catch (error) {
@@ -238,16 +303,38 @@ let currentPortraitPage = 0;
     $('albumView').classList.toggle('active',view === 'album');
     if (view === 'calendar') renderCalendar();
     if (view === 'album') renderAlbum();
+    // Se lo schermo è cambiato mentre il libro era nascosto, lo si ridisegna al ritorno.
+    if (view === 'diary' && pageFlip && window.innerWidth !== lastBookWidth) {
+      lastBookWidth = window.innerWidth;
+      resetPagination();
+      refreshBook(currentIndex);
+    }
   };
 
   const getEntryBlocks = entry => Array.isArray(entry.contentBlocks)
     ? entry.contentBlocks
     : [{type:'text',text:String(entry.body || '')}];
 
-  const pageMetrics = (entry,first) => {
-    const rect = $('bookPages').getBoundingClientRect();
-    const width = Math.max(150,Math.round((rect.width || 1000) / (portraitMode ? 1 : 2)));
-    const height = Math.max(500,Math.round(rect.height || 620));
+  // Stessa formula usata da StPageFlip (size: 'stretch', autoSize): la pagina misurata coincide
+  // con quella disegnata, così il testo non viene tagliato sugli schermi piccoli.
+  const bookPageSize = () => {
+    const blockWidth = $('bookPages').offsetWidth || 1000;
+    const width = Math.max(150,Math.min(PAGE_MAX_WIDTH,Math.floor(blockWidth / (portraitMode ? 1 : 2))));
+    return {width,height:Math.floor(width * PAGE_RATIO)};
+  };
+
+  const continuedMetricsCache = new Map();
+  let spreadsMemo = {entries:null,key:'',spreads:[]};
+  const resetPagination = () => {
+    pageCache.clear();
+    continuedMetricsCache.clear();
+    spreadsMemo = {entries:null,key:'',spreads:[]};
+  };
+
+  const pageMetrics = (entry,first,size = bookPageSize()) => {
+    const {width,height} = size;
+    const sizeKey = `${width}x${height}`;
+    if (!first && continuedMetricsCache.has(sizeKey)) return continuedMetricsCache.get(sizeKey);
     const shell = document.createElement('section');
     shell.className = 'paper right-page';
     shell.style.cssText = `position:fixed;left:-20000px;top:0;width:${width}px;height:${height}px;min-height:0;visibility:hidden;pointer-events:none;`;
@@ -261,8 +348,9 @@ let currentPortraitPage = 0;
     shell.appendChild(inner);
     document.body.appendChild(shell);
     const body = shell.querySelector('.diary-text');
-    const result = {width:body.clientWidth || width - 92,height:Math.max(150,body.clientHeight || (first ? 345 : 425))};
+    const result = {width:body.clientWidth || width - 92,height:Math.max(120,body.clientHeight || (first ? 345 : 425))};
     shell.remove();
+    if (!first) continuedMetricsCache.set(sizeKey,result);
     return result;
   };
 
@@ -276,12 +364,11 @@ let currentPortraitPage = 0;
     return scratch;
   };
 
-  const paginateEntry = entry => {
-    const rect = $('bookPages').getBoundingClientRect();
-    const cacheKey = `${entry.id}|${entry.updatedAt || entry.createdAt || 0}|${Math.round(rect.width)}|${Math.round(rect.height)}`;
+  const paginateEntry = (entry,size = bookPageSize()) => {
+    const cacheKey = `${entry.id}|${entry.updatedAt || entry.createdAt || 0}|${size.width}x${size.height}`;
     if (pageCache.has(cacheKey)) return pageCache.get(cacheKey);
-    const firstMetrics = pageMetrics(entry,true);
-    const continuedMetrics = pageMetrics(entry,false);
+    const firstMetrics = pageMetrics(entry,true,size);
+    const continuedMetrics = pageMetrics(entry,false,size);
     let pageNumber = 0;
     let current = [];
     let scratch = makeScratch(firstMetrics,false);
@@ -295,48 +382,48 @@ let currentPortraitPage = 0;
       paragraph.textContent = text;
       return paragraph;
     };
+    const fits = () => scratch.scrollHeight <= metricFor().height + 1;
+    // Ricerca binaria del punto di interruzione: poche misurazioni per pagina invece di una per parola,
+    // molto più veloce sui telefoni quando il diario ha decine di pagine.
     const addText = rawText => {
       const paragraphs = String(rawText || '').replace(/\r/g,'').split(/\n\s*\n/);
       for (const rawParagraph of paragraphs) {
         const paragraphText = rawParagraph.replace(/\n/g,' ').trim();
         if (!paragraphText) continue;
-        const words = paragraphText.split(/\s+/);
-        let built = '';
+        let words = paragraphText.split(/\s+/);
         let continued = pageNumber > 0;
-        let paragraph = textNode('',continued);
-        scratch.appendChild(paragraph);
-        for (const word of words) {
-          const candidate = built ? `${built} ${word}` : word;
-          paragraph.textContent = candidate;
-          if (scratch.scrollHeight > metricFor().height + 1 && built) {
-            paragraph.textContent = built;
-            current.push({type:'text',text:built,continued});
-            finishPage();
-            built = word;
-            continued = true;
-            paragraph = textNode(built,true);
-            scratch.appendChild(paragraph);
-          } else if (scratch.scrollHeight > metricFor().height + 1 && !built && current.length) {
+        while (words.length) {
+          const paragraph = textNode(words.join(' '),continued);
+          scratch.appendChild(paragraph);
+          if (fits()) {
+            current.push({type:'text',text:words.join(' '),continued});
+            break;
+          }
+          let low = 0, high = words.length - 1;
+          while (low < high) {
+            const middle = Math.ceil((low + high) / 2);
+            paragraph.textContent = words.slice(0,middle).join(' ');
+            if (fits()) low = middle; else high = middle - 1;
+          }
+          if (low === 0) {
             paragraph.remove();
-            finishPage();
-            built = word;
-            continued = true;
-            paragraph = textNode(built,true);
-            scratch.appendChild(paragraph);
-          } else built = candidate;
+            // Pagina vuota e nemmeno una parola entra: la si inserisce comunque per non bloccarsi.
+            if (!current.length) { current.push({type:'text',text:words[0],continued}); words = words.slice(1); }
+          } else {
+            current.push({type:'text',text:words.slice(0,low).join(' '),continued});
+            words = words.slice(low);
+          }
+          finishPage();
+          continued = true;
         }
-        if (built) current.push({type:'text',text:built,continued});
       }
     };
     const addImage = imageId => {
       const image = (entry.images || []).find(item => item.id === imageId);
       if (!image) return;
+      // La cornice ha un'altezza fissa: per misurarla non serve scaricare la fotografia.
       const figure = document.createElement('figure');
       figure.className = 'diary-inline-photo';
-      const img = document.createElement('img');
-      img.src = getImageURL(image);
-      img.alt = 'Fotografia del diario';
-      figure.appendChild(img);
       scratch.appendChild(figure);
       if (scratch.scrollHeight > metricFor().height + 1 && current.length) {
         figure.remove();
@@ -378,7 +465,7 @@ let currentPortraitPage = 0;
       const imageIndex = imageIndexById(entry,block.imageId);
       const image = imageIndex >= 0 ? entry.images[imageIndex] : null;
       if (!image) return '';
-      return `<figure class="diary-inline-photo"><img src="${escapeHTML(getImageURL(image))}" data-photo="${entryIndex}:${imageIndex}" alt="Fotografia del diario"></figure>`;
+      return `<figure class="diary-inline-photo"><img src="${escapeHTML(getImageURL(image))}" data-photo="${entryIndex}:${imageIndex}" alt="Fotografia del diario" loading="lazy" decoding="async"></figure>`;
     }
     return `<p class="${block.continued ? 'continued-paragraph' : ''}">${escapeHTML(block.text).replace(/\n/g,'<br>')}</p>`;
   }).join('');
@@ -397,19 +484,25 @@ let currentPortraitPage = 0;
     if (spread.leftPage) return `<div class="left-writing-inner">${storyPageMarkup(entry,spread.leftPage,spread.leftPageIndex,spread.entryIndex)}</div>`;
     const legacyImages = (!Array.isArray(entry.contentBlocks) || entry.legacyGallery) ? (entry.images || []).slice(0,2) : [];
     const photoMarkup = legacyImages.length
-      ? `<div class="photo-board ${legacyImages.length === 1 ? 'single' : ''}">${legacyImages.map((image,i) => `<figure class="book-photo"><img src="${escapeHTML(getImageURL(image))}" data-photo="${spread.entryIndex}:${i}" alt="Fotografia del diario"></figure>`).join('')}</div>`
+      ? `<div class="photo-board ${legacyImages.length === 1 ? 'single' : ''}">${legacyImages.map((image,i) => `<figure class="book-photo"><img src="${escapeHTML(getImageURL(image))}" data-photo="${spread.entryIndex}:${i}" alt="Fotografia del diario" loading="lazy" decoding="async"></figure>`).join('')}</div>`
       : `<div class="cover-ornament">✧</div>`;
     return `<div class="left-cover-inner"><div class="leaf-top"><span>Diario personale</span><span>${String(spread.entryIndex+1).padStart(2,'0')}</span></div>${photoMarkup}<h2>${escapeHTML(entry.title || 'Un ricordo')}</h2><p class="cover-date">${escapeHTML(formatDate(entry))}</p>${entry.place ? `<p class="cover-place">${escapeHTML(entry.place)}</p>` : ''}<div class="left-divider">❦</div><p class="cover-note">Queste pagine custodiscono un altro frammento della storia di Hester Marlowe.</p><div class="left-signature">Hester Marlowe</div><div class="page-number">✦</div></div>`;
   };
 
+  // Le doppie pagine vengono ricalcolate solo quando cambiano i ricordi o le dimensioni del libro,
+  // non a ogni giro di pagina.
   const buildBookSpreads = () => {
+    const size = bookPageSize();
+    const key = `${portraitMode}|${size.width}x${size.height}`;
+    if (spreadsMemo.entries === entries && spreadsMemo.key === key) return spreadsMemo.spreads;
     const spreads = [];
     sortedEntries().forEach((entry,entryIndex) => {
-      const pages = paginateEntry(entry);
+      const pages = paginateEntry(entry,size);
       const count = Math.max(1,pages.length);
       spreads.push({entry,entryIndex,spreadIndex:0,leftPage:null,leftPageIndex:-1,rightPage:pages[0],rightPageIndex:0,pageCount:count});
       for (let i=1;i<count;i+=2) spreads.push({entry,entryIndex,spreadIndex:Math.ceil(i/2),leftPage:pages[i],leftPageIndex:i,rightPage:pages[i+1] || null,rightPageIndex:i+1,pageCount:count});
     });
+    spreadsMemo = {entries,key,spreads};
     return spreads;
   };
 
@@ -560,7 +653,7 @@ const renderCurrentPage = () => {
 
 const refreshBook = (targetIndex = currentIndex) => {
     const root = $('bookPages');
-    const nextPortraitMode = window.matchMedia('(max-width: 650px)').matches;
+    const nextPortraitMode = PORTRAIT_QUERY.matches;
 
     if (pageFlip && nextPortraitMode !== portraitMode) {
         const parent = root.parentNode;
@@ -573,7 +666,7 @@ const refreshBook = (targetIndex = currentIndex) => {
             parent.insertBefore(root, nextSibling);
         }
 
-        pageCache.clear();
+        resetPagination();
     }
 
     portraitMode = nextPortraitMode;
@@ -612,13 +705,14 @@ const refreshBook = (targetIndex = currentIndex) => {
                 width: 500,
                 height: 620,
                 size: 'stretch',
-                minWidth: portraitMode ? 340 : 150,
-                maxWidth: 530,
-                minHeight: 500,
+                // Con 340 px minimi il libro usciva dallo schermo sui telefoni da 360 px o meno.
+                minWidth: portraitMode ? 200 : 150,
+                maxWidth: PAGE_MAX_WIDTH,
+                minHeight: 200,
                 maxHeight: 680,
                 drawShadow: true,
                 maxShadowOpacity: .34,
-                flippingTime: 1050,
+                flippingTime: REDUCED_MOTION.matches ? 250 : portraitMode ? 750 : 1050,
                 usePortrait: portraitMode,
                 startPage,
                 autoSize: true,
@@ -750,11 +844,14 @@ const goToSpread = index => {
     renderCurrentPage();
 };
 
+  // L'album viene costruito solo quando è visibile: prima tutte le fotografie venivano
+  // scaricate all'apertura del sito anche se nessuno apriva l'album.
   const renderAlbum = () => {
+    if (currentView !== 'album') return;
     const photos = [];
     sortedEntries().forEach((entry,index) => (entry.images || []).forEach((image,imageIndex) => photos.push({entry,index,image,imageIndex})));
     $('albumGrid').innerHTML = photos.length
-      ? photos.map(({entry,index,image,imageIndex}) => `<figure class="album-item"><img src="${escapeHTML(getImageURL(image))}" data-photo="${index}:${imageIndex}" alt="Fotografia del diario"/><p>${escapeHTML(entry.title || 'Ricordo senza titolo')} · ${escapeHTML(formatDate(entry))}</p></figure>`).join('')
+      ? photos.map(({entry,index,image,imageIndex}) => `<figure class="album-item"><img src="${escapeHTML(getImageURL(image))}" data-photo="${index}:${imageIndex}" alt="Fotografia del diario" loading="lazy" decoding="async"><p>${escapeHTML(entry.title || 'Ricordo senza titolo')} · ${escapeHTML(formatDate(entry))}</p></figure>`).join('')
       : `<div class="album-empty"><span>▧</span>Le fotografie che aggiungerai alle pagine del diario appariranno qui.</div>`;
   };
 
@@ -898,7 +995,7 @@ const goToSpread = index => {
       closeModal('accessModal');
       toggleAdmin(true);
       entries = await loadPages();
-      pageCache.clear();
+      resetPagination();
       refreshBook(Math.max(0,buildBookSpreads().length-1));
       renderCalendar();
       renderAlbum();
@@ -948,7 +1045,7 @@ $('nextPage').addEventListener('click', () => {
     try {
       await deletePage(entry);
       entries = await loadPages();
-      pageCache.clear();
+      resetPagination();
       const spreads = buildBookSpreads();
       currentIndex = Math.max(0,Math.min(deletedIndex,spreads.length-1));
       refreshBook(currentIndex);
@@ -961,13 +1058,35 @@ $('nextPage').addEventListener('click', () => {
     }
   });
 
-  $('entryImages').addEventListener('change',event => {
-    const files = [...event.target.files].filter(file => file.type.startsWith('image/'));
+  $('entryImages').addEventListener('change',async event => {
+    const input = event.target;
+    const selected = [...input.files];
+    input.value = '';
+    const files = selected.filter(file => ALLOWED_IMAGE_TYPES.has(String(file.type).toLowerCase()));
+    if (files.length < selected.length) toast('Alcuni file sono stati ignorati: usa JPG, PNG, WebP, GIF o AVIF.');
     const remaining = MAX_IMAGES-pendingImages.length;
     if (files.length > remaining) toast(`Puoi aggiungere ancora ${remaining} fotografie: il limite è ${MAX_IMAGES}.`);
-    files.slice(0,remaining).forEach(file => pendingImages.push({id:crypto.randomUUID(),name:file.name,type:file.type,blob:file}));
-    renderPreviews();
-    event.target.value = '';
+    const accepted = files.slice(0,remaining);
+    if (!accepted.length) return;
+    input.disabled = true;
+    $('uploadNote').textContent = 'Preparazione delle fotografie…';
+    const submitButton = $('entryForm').querySelector('[type="submit"]');
+    submitButton.disabled = true;
+    try {
+      // Una alla volta: sui telefoni decodificare molte foto insieme esaurisce la memoria.
+      for (const file of accepted) {
+        try {
+          const blob = await optimizeImage(file,file.name);
+          pendingImages.push({id:crypto.randomUUID(),name:renameForType(file.name,blob.type),type:blob.type,blob});
+        } catch (error) {
+          console.warn(error);
+          toast(error.message || `Non è stato possibile preparare ${file.name}.`);
+        }
+      }
+    } finally {
+      submitButton.disabled = false;
+      renderPreviews();
+    }
   });
 
   $('imagePreviews').addEventListener('click',event => {
@@ -1017,7 +1136,7 @@ $('nextPage').addEventListener('click', () => {
     try {
       await savePage(page);
       entries = await loadPages();
-      pageCache.clear();
+      resetPagination();
       const spreads = buildBookSpreads();
       currentIndex = spreads.findIndex(spread => spread.entry.id === id);
       closeModal('editorModal');
@@ -1091,7 +1210,17 @@ $('nextPage').addEventListener('click', () => {
     reader.onerror = reject;
     reader.readAsDataURL(blob);
   });
-  const dataURLToBlob = data => fetch(data).then(response => response.blob());
+  // Decodifica solo data URL di immagini consentite, senza usare fetch: un file di backup
+  // manomesso non può far scaricare indirizzi arbitrari né caricare HTML o SVG nello Storage.
+  const dataURLToBlob = data => {
+    const match = /^data:(image\/(?:jpeg|png|webp|gif|avif));base64,([A-Za-z0-9+/=\s]+)$/.exec(String(data || ''));
+    if (!match) throw new Error('La copia contiene una fotografia non valida.');
+    const binary = atob(match[2].replace(/\s+/g,''));
+    if (binary.length > MAX_SOURCE_IMAGE_BYTES) throw new Error('La copia contiene una fotografia troppo grande.');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes],{type:match[1]});
+  };
 
   const imageToBlob = async image => {
     if (image.blob && isBlob(image.blob)) return image.blob;
@@ -1136,18 +1265,22 @@ $('nextPage').addEventListener('click', () => {
       let imported = 0;
       for (const raw of data.pages) {
         const images = [];
-        for (const image of raw.images || []) {
-          if (image.data) images.push({id:image.id || crypto.randomUUID(),name:image.name || 'fotografia',type:image.type || 'image/jpeg',blob:await dataURLToBlob(image.data)});
-          else if (image.path) images.push({...image});
+        for (const image of (Array.isArray(raw.images) ? raw.images : []).slice(0,MAX_IMAGES)) {
+          const id = typeof image?.id === 'string' && image.id.length <= 64 ? image.id : crypto.randomUUID();
+          const name = String(image?.name || 'fotografia').slice(0,120);
+          if (image?.data) {
+            const blob = await optimizeImage(dataURLToBlob(image.data),name);
+            images.push({id,name:renameForType(name,blob.type),type:blob.type,blob});
+          } else if (isOwnStoragePath(image?.path)) images.push({id,name,type:String(image.type || 'image/jpeg'),path:image.path});
         }
         const id = validUUID(raw.id) ? raw.id : crypto.randomUUID();
         const page = {
           id,
-          title:raw.title || '',
+          title:String(raw.title || ''),
           day:Number(raw.day),
           month:Number(raw.month),
-          place:raw.place || '',
-          body:raw.body || '',
+          place:String(raw.place || ''),
+          body:String(raw.body || ''),
           contentBlocks:Array.isArray(raw.contentBlocks) ? raw.contentBlocks : [{type:'text',text:String(raw.body || '')}],
           images:ensureImageIds(images),
           createdAt:raw.createdAt || Date.now(),
@@ -1157,7 +1290,7 @@ $('nextPage').addEventListener('click', () => {
         imported++;
       }
       entries = await loadPages();
-      pageCache.clear();
+      resetPagination();
       const spreads = buildBookSpreads();
       const latest = sortedEntries().at(-1);
       currentIndex = latest ? spreads.findIndex(spread => spread.entry.id === latest.id) : -1;
@@ -1197,7 +1330,14 @@ $('nextPage').addEventListener('click', () => {
   window.addEventListener('resize',() => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      if (currentView === 'diary' && !isTurning && pageFlip) { pageCache.clear(); refreshBook(currentIndex); }
+      // Sui telefoni la barra degli indirizzi cambia l'altezza a ogni scorrimento: si ridisegna
+      // il libro solo quando cambia davvero la larghezza.
+      if (window.innerWidth === lastBookWidth && PORTRAIT_QUERY.matches === portraitMode) return;
+      if (currentView === 'diary' && !isTurning && pageFlip) {
+        lastBookWidth = window.innerWidth;
+        resetPagination();
+        refreshBook(currentIndex);
+      }
     },250);
   });
 

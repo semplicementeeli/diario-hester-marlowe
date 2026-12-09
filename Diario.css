@@ -274,7 +274,6 @@ button:disabled{
   gap: 7px;
 }
 
-.action-button,
 .primary-button,
 .secondary-button,
 .danger-button {
@@ -366,7 +365,7 @@ button:disabled{
     display:block;
     position:relative;
     width:100%;
-    min-height:620px;
+    min-height:0;
     overflow:visible;
     border-radius:5px;
 }
@@ -380,7 +379,6 @@ button:disabled{
 .paper {
   position: relative;
   min-width: 0;
-  min-height: 620px;
   color: var(--ink);
   background:
     radial-gradient(ellipse at 12% 8%, rgba(255, 255, 255, .72), transparent 38%),
@@ -416,10 +414,9 @@ button:disabled{
   overflow: hidden;
 }
 
-.left-page-inner,
 .right-page-inner {
   height: 100%;
-  min-height: 536px;
+  min-height: 0;
   position: relative;
   z-index: 1;
   display: flex;
@@ -436,49 +433,6 @@ button:disabled{
   color: #9a8057;
   border-bottom: 1px solid rgba(125, 91, 51, .24);
   padding-bottom: 10px;
-}
-
-.left-title-block {
-  text-align: center;
-  margin: 26px 0 16px;
-}
-
-.left-title-block.entry-title-block {
-  margin: 14px 0 8px;
-}
-
-.left-title-block.entry-title-block .monogram {
-  width: 58px;
-  height: 58px;
-  margin-bottom: 8px;
-}
-
-.monogram {
-  width: 74px;
-  height: 74px;
-  border: 1px solid #aa8751;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  margin: 0 auto 13px;
-  color: #987444;
-  font-size: 39px;
-  font-style: italic;
-  box-shadow: inset 0 0 0 5px rgba(170, 135, 81, .08);
-}
-
-.left-title-block h2 {
-  font-size: 25px;
-  font-weight: normal;
-  margin: 0;
-  color: #4b3828;
-}
-
-.left-title-block p {
-  margin: 7px 0 0;
-  color: #907957;
-  font-style: italic;
-  font-size: 12px;
 }
 
 .left-divider {
@@ -541,40 +495,6 @@ button:disabled{
 
 .book-photo figcaption {
   display: none;
-}
-
-.photo-placeholder {
-  height: 161px;
-  border: 1px dashed rgba(131, 99, 62, .36);
-  display: grid;
-  place-items: center;
-  text-align: center;
-  padding: 15px;
-  margin: 6px 0 12px;
-  color: #a18760;
-  background: rgba(255, 249, 233, .28);
-}
-
-.photo-placeholder span {
-  display: block;
-  font-size: 30px;
-  margin-bottom: 8px;
-}
-
-.photo-placeholder small {
-  font-size: 11px;
-  font-style: italic;
-  line-height: 1.5;
-}
-
-.left-note {
-  font-size: 13px;
-  line-height: 1.65;
-  text-align: center;
-  font-style: italic;
-  color: #827057;
-  margin: 3px auto 0;
-  max-width: 320px;
 }
 
 .left-signature {
@@ -1210,25 +1130,12 @@ button:disabled{
     gap: 12px;
   }
 
-  .book-pages {
-    min-height: 570px;
-  }
-
-  .paper {
-    min-height: 570px;
-  }
-
   .left-page {
     padding: 34px 32px;
   }
 
   .right-page {
     padding: 34px 34px;
-  }
-
-  .left-page-inner,
-  .right-page-inner {
-    min-height: 500px;
   }
 
   .book-photo img {
@@ -1299,39 +1206,12 @@ button:disabled{
     bottom: 9px;
   }
 
-  .book-pages {
-    min-height: 540px;
-  }
-
-  .paper {
-    min-height: 540px;
-  }
-
   .left-page {
     padding: 25px 17px 32px;
   }
 
   .right-page {
     padding: 25px 18px 32px;
-  }
-
-  .left-page-inner,
-  .right-page-inner {
-    min-height: 480px;
-  }
-
-  .left-title-block {
-    margin: 18px 0 10px;
-  }
-
-  .monogram {
-    width: 56px;
-    height: 56px;
-    font-size: 30px;
-  }
-
-  .left-title-block h2 {
-    font-size: 18px;
   }
 
   .photo-board {
@@ -1349,16 +1229,6 @@ button:disabled{
 
   .book-photo img {
     height: 160px;
-  }
-
-  .photo-placeholder {
-    height: 127px;
-    margin: 5px 0;
-  }
-
-  .left-note {
-    font-size: 11px;
-    line-height: 1.5;
   }
 
   .right-heading h2 {
@@ -1460,21 +1330,12 @@ button:disabled{
     font-size: 10px;
   }
 
-  .book-pages,
-  .paper {
-    min-height: 500px;
-  }
-
   .left-page,
   .right-page {
-    padding-left: 12px;
-    padding-right: 12px;
+    padding-left: 16px;
+    padding-right: 16px;
   }
 
-  .left-page-inner,
-  .right-page-inner {
-    min-height: 440px;
-  }
 
   .right-heading h2 {
     font-size: 18px;
@@ -1482,10 +1343,6 @@ button:disabled{
 
   .diary-text {
     font-size: 11px;
-  }
-
-  .left-title-block p {
-    font-size: 10px;
   }
 }
 
@@ -1541,15 +1398,6 @@ button:disabled{
   text-indent: 0;
 }
 
-.diary-text.dense {
-  font-size: 12px;
-  line-height: 1.9;
-}
-
-.diary-text.dense p {
-  margin-bottom: 13px;
-}
-
 .diary-inline-photo {
   height: 150px;
   width: 100%;
@@ -1577,7 +1425,7 @@ button:disabled{
 
 .left-cover-inner {
   height: 100%;
-  min-height: 536px;
+  min-height: 0;
   position: relative;
   z-index: 1;
   display: flex;
@@ -1646,7 +1494,7 @@ button:disabled{
 
 .left-writing-inner {
   height: 100%;
-  min-height: 536px;
+  min-height: 0;
   position: relative;
   z-index: 1;
   display: flex;
@@ -1759,37 +1607,6 @@ button:disabled{
   }
 }
 
-@media(max-width:900px){
-    .flip-next .flip-face.front,
-    .flip-prev .flip-face.back{
-        padding:34px;
-    }
-
-    .flip-next .flip-face.back,
-    .flip-prev .flip-face.front{
-        padding:34px 32px;
-    }
-}
-
-@media(max-width:650px){
-    .flip-next .flip-face.front,
-    .flip-prev .flip-face.back{
-        padding:25px 18px 32px;
-    }
-
-    .flip-next .flip-face.back,
-    .flip-prev .flip-face.front{
-        padding:25px 17px 32px;
-    }
-}
-
-@media(max-width:390px){
-    .flip-face{
-        padding-left:12px!important;
-        padding-right:12px!important;
-    }
-}
-
 @media (max-width: 650px) {
   .app {
     width: 100%;
@@ -1882,21 +1699,9 @@ button:disabled{
     bottom: 8px;
   }
 
-  .book-pages,
-  .paper {
-    min-height: 550px;
-  }
-
   .left-page,
   .right-page {
-    padding: 22px 9px 25px;
-  }
-
-  .left-page-inner,
-  .right-page-inner,
-  .left-writing-inner,
-  .left-cover-inner {
-    min-height: 510px;
+    padding: 22px 19px 18px;
   }
 
   .leaf-top {
@@ -1948,15 +1753,6 @@ button:disabled{
   .diary-text p:first-child::first-letter {
     font-size: 32px;
     padding: 3px 5px 0 0;
-  }
-
-  .diary-text.dense {
-    font-size: 12px;
-    line-height: 1.65;
-  }
-
-  .diary-text.dense p {
-    margin-bottom: 9px;
   }
 
   .continuation-heading {
@@ -2185,17 +1981,12 @@ button:disabled{
 
   .left-page,
   .right-page {
-    padding-left: 8px;
-    padding-right: 8px;
+    padding-left: 16px;
+    padding-right: 16px;
   }
 
   .diary-text {
     font-size: 12px;
-    line-height: 1.6;
-  }
-
-  .diary-text.dense {
-    font-size: 11.5px;
     line-height: 1.6;
   }
 
@@ -2221,15 +2012,10 @@ button:disabled{
     font-size: 9px;
   }
 
-  .book-pages,
-  .paper {
-    min-height: 520px;
-  }
-
   .left-page,
   .right-page {
-    padding-left: 6px;
-    padding-right: 6px;
+    padding-left: 14px;
+    padding-right: 14px;
   }
 
   .diary-text {
@@ -2241,4 +2027,73 @@ button:disabled{
   .book-frame::after {
     display: none !important;
   }
+}
+
+.modal-small {
+  max-width: 430px;
+}
+
+/* Dentro il libro la pagina vuota prende l'altezza della pagina, non una minima fissa. */
+.my-page .page-blank {
+  min-height: 0;
+}
+
+.toast {
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  text-align: center;
+}
+
+@media (max-width: 650px) {
+  /* In verticale una pagina è larga al massimo 530px: il libro non lascia bande vuote ai lati. */
+  .book-frame {
+    max-width: 540px;
+    margin: 0 auto;
+  }
+
+  .book-pages {
+    max-width: 530px !important;
+    margin: 0 auto;
+  }
+
+  /* Cornici decorative più strette, così le righe non attraversano il testo. */
+  .paper:before {
+    inset: 7px;
+  }
+
+  .paper:after {
+    inset: 11px;
+  }
+
+  /* Effetti costosi da disegnare sui telefoni (rumore a tutto schermo, sfocature). */
+  .app:before,
+  .book-glow {
+    display: none;
+  }
+
+  .modal-backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: rgba(8, 8, 7, .9);
+  }
+
+  .album-item,
+  .album-item:nth-child(even) {
+    transform: none;
+  }
+}
+
+@media (hover: none) {
+  .album-item:hover,
+  .primary-button:hover,
+  .custodian-button:hover,
+  .turn-button:hover:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* Il segno in fondo alla copertina segue la firma invece di sovrapporsi a essa. */
+.left-cover-inner .page-number {
+  position: static;
+  padding-top: 6px;
 }
